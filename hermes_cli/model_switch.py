@@ -1044,6 +1044,32 @@ def switch_model(
 # Authenticated providers listing (for /model no-args display)
 # ---------------------------------------------------------------------------
 
+def _top_with_floor(model_ids: list[str], floor: list[str], max_models: int) -> list[str]:
+    """Cut the picker list to ``max_models`` without ever losing the curated floor.
+
+    ``_merge_with_models_dev`` puts models.dev entries first, and models.dev now
+    lists hundreds of opencode-go models, so the plain cut at ``max_models``
+    pushed the curated entries off the end: the picker showed 50 fresh names
+    and no glm-5 / kimi-k2.5 / mimo-v2-pro. A floor the limit can eat is not a
+    floor, so the curated entries go first and models.dev fills the rest.
+    """
+    if max_models <= 0 or len(model_ids) <= max_models:
+        return model_ids[:max_models]
+    known = {str(m).lower() for m in model_ids}
+    floor_ids: list[str] = []
+    seen: set[str] = set()
+    for mid in floor:
+        key = str(mid).lower()
+        if key in known and key not in seen:
+            seen.add(key)
+            floor_ids.append(mid)
+    if not floor_ids:
+        return model_ids[:max_models]
+    floor_ids = floor_ids[:max_models]
+    rest = [m for m in model_ids if str(m).lower() not in seen]
+    return floor_ids + rest[: max_models - len(floor_ids)]
+
+
 def list_authenticated_providers(
     current_provider: str = "",
     current_base_url: str = "",
@@ -1247,7 +1273,7 @@ def list_authenticated_providers(
         if hermes_id in _MODELS_DEV_PREFERRED:
             model_ids = _merge_with_models_dev(hermes_id, model_ids)
         total = len(model_ids)
-        top = model_ids[:max_models]
+        top = _top_with_floor(model_ids, curated.get(hermes_id, []), max_models)
 
         slug = hermes_id
         pinfo = _mdev_pinfo(mdev_id)
@@ -1371,7 +1397,9 @@ def list_authenticated_providers(
             if hermes_slug in _MODELS_DEV_PREFERRED:
                 model_ids = _merge_with_models_dev(hermes_slug, model_ids)
         total = len(model_ids)
-        top = model_ids[:max_models]
+        top = _top_with_floor(
+            model_ids, curated.get(hermes_slug, []) or curated.get(pid, []), max_models
+        )
 
         results.append({
             "slug": hermes_slug,
