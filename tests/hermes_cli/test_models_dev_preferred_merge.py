@@ -22,6 +22,7 @@ from unittest.mock import patch
 
 import pytest
 
+from hermes_cli.model_switch import _top_with_floor
 from hermes_cli.models import (
     _MODELS_DEV_PREFERRED,
     _merge_with_models_dev,
@@ -122,3 +123,44 @@ class TestOpenRouterAndNousUnchanged:
                 raise
             except Exception:
                 pass  # model_ids() may fail in the hermetic test env — that's fine.
+
+
+class TestCuratedFloorSurvivesTheCut:
+    """The picker cut must never eat the curated floor.
+
+    models.dev now lists hundreds of opencode-go models and
+    ``_merge_with_models_dev`` puts them first, so slicing the merged list at
+    ``max_models`` dropped every curated entry: the picker showed 50 fresh
+    names and no glm-5 / kimi-k2.5 / mimo-v2-pro.
+    """
+
+    def test_floor_first_when_models_dev_floods_the_limit(self):
+        mdev = [f"nuovo-{i}" for i in range(80)]
+        curated = ["glm-5", "kimi-k2.5", "mimo-v2-pro"]
+        with patch("agent.models_dev.list_agentic_models", return_value=mdev):
+            merged = _merge_with_models_dev("opencode-go", curated)
+        top = _top_with_floor(merged, curated, 5)
+        assert top[:3] == curated
+        assert len(top) == 5
+        # models.dev still fills the remaining slots
+        assert top[3:] == ["nuovo-0", "nuovo-1"]
+
+    def test_floor_entries_not_duplicated(self):
+        mdev = ["GLM-5", "nuovo-1"]
+        curated = ["glm-5", "kimi-k2.5"]
+        with patch("agent.models_dev.list_agentic_models", return_value=mdev):
+            merged = _merge_with_models_dev("opencode-go", curated)
+        top = _top_with_floor(merged, curated, 10)
+        assert len([m for m in top if m.lower() in {"glm-5", "kimi-k2.5"}]) == 2
+
+    def test_floor_longer_than_limit_is_cut_but_not_dropped(self):
+        top = _top_with_floor(["a", "b", "c"], ["c", "b", "a"], 2)
+        assert top == ["c", "b"]
+
+    def test_floor_absent_from_model_ids_is_ignored(self):
+        # a curated entry the provider no longer serves must not be invented
+        top = _top_with_floor(["x", "y", "z"], ["sparito"], 2)
+        assert top == ["x", "y"]
+
+    def test_no_cut_when_list_fits(self):
+        assert _top_with_floor(["a", "b"], ["b"], 10) == ["a", "b"]
